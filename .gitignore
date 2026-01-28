@@ -1,0 +1,21 @@
+# SwiftPM
+.build/
+.swiftpm/
+
+# Xcode
+DerivedData/
+*.xcworkspace
+*.xcodeproj
+*.xcuserstate
+*.xcuserdata/
+*.moved-aside
+*.xcuserdatad/
+
+# macOS
+.DS_Store
+
+# Logs
+*.log
+
+# Secrets
+.env
