@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import WhisperKit
 
 @main
@@ -79,6 +80,9 @@ struct WhisperKitTranscriptCLI {
         spinner.update(state: "Checking model \(selectedModel)")
       }
 
+      let totalSeconds = spinner == nil ? nil : await audioDurationSeconds(atPath: audioPath)
+      let progressTracker = totalSeconds.map { ProgressTracker(totalSeconds: $0, spinner: spinner) }
+
       let config = WhisperKitConfig(model: resolvedModel, load: false)
       let whisperKit = try await WhisperKit(config)
 
@@ -87,7 +91,14 @@ struct WhisperKitTranscriptCLI {
           spinner.update(state: state.description)
         }
         whisperKit.transcriptionStateCallback = { state in
-          spinner.update(state: state.description)
+          if state == .transcribing, let progressTracker, progressTracker.canReport {
+            progressTracker.beginTranscribing()
+          } else {
+            spinner.update(state: state.description)
+          }
+        }
+        whisperKit.segmentDiscoveryCallback = { segments in
+          progressTracker?.update(segments: segments)
         }
         spinner.update(state: "Loading models")
       }
@@ -171,6 +182,20 @@ struct WhisperKitTranscriptCLI {
     }
     return "\(prefix)*\(model)"
   }
+
+  private static func audioDurationSeconds(atPath path: String) async -> Double? {
+    let url = URL(fileURLWithPath: path)
+    let asset = AVURLAsset(url: url)
+    let duration: CMTime
+    do {
+      duration = try await asset.load(.duration)
+    } catch {
+      return nil
+    }
+    let seconds = CMTimeGetSeconds(duration)
+    guard seconds.isFinite, seconds > 0 else { return nil }
+    return seconds
+  }
 }
 
 final class ProgressSpinner {
@@ -223,5 +248,65 @@ final class ProgressSpinner {
     if let data = output.data(using: .utf8) {
       try? FileHandle.standardError.write(contentsOf: data)
     }
+  }
+}
+
+final class ProgressTracker {
+  private let totalSeconds: Double
+  private weak var spinner: ProgressSpinner?
+  private var maxSeenSeconds: Double = 0
+  private var lastPercent: Int = -1
+  private var lastUpdateTime = CFAbsoluteTimeGetCurrent()
+
+  init(totalSeconds: Double, spinner: ProgressSpinner?) {
+    self.totalSeconds = totalSeconds
+    self.spinner = spinner
+  }
+
+  var canReport: Bool {
+    totalSeconds.isFinite && totalSeconds > 0
+  }
+
+  func beginTranscribing() {
+    updateDisplay(currentSeconds: 0)
+  }
+
+  func update(segments: [TranscriptionSegment]) {
+    guard canReport else { return }
+    let maxEnd = segments.map { Double($0.end) }.max() ?? 0
+    if maxEnd <= maxSeenSeconds {
+      return
+    }
+    maxSeenSeconds = maxEnd
+    updateDisplay(currentSeconds: maxSeenSeconds)
+  }
+
+  private func updateDisplay(currentSeconds: Double) {
+    guard let spinner, canReport else { return }
+    let clampedCurrent = min(max(0, currentSeconds), totalSeconds)
+    let percent = Int((clampedCurrent / totalSeconds) * 100.0)
+
+    let now = CFAbsoluteTimeGetCurrent()
+    if percent == lastPercent, now - lastUpdateTime < 0.25 {
+      return
+    }
+
+    lastPercent = percent
+    lastUpdateTime = now
+
+    let currentText = formatTime(clampedCurrent)
+    let totalText = formatTime(totalSeconds)
+    spinner.update(state: "Transcribing \(percent)% (\(currentText)/\(totalText))")
+  }
+
+  private func formatTime(_ seconds: Double) -> String {
+    let total = Int(seconds.rounded(.down))
+    let hours = total / 3600
+    let minutes = (total % 3600) / 60
+    let secs = total % 60
+    if hours > 0 {
+      return String(format: "%d:%02d:%02d", hours, minutes, secs)
+    }
+    return String(format: "%02d:%02d", minutes, secs)
   }
 }

@@ -63,6 +63,7 @@ Examples:
 
 ## Progress and responsiveness
 - When you use `-o`, the CLI shows live status on stderr (model download/load + transcription state).
+- During transcription it shows percentage and time (e.g. `Transcribing 42% (07:12/17:05)`).
 - First run may take a while because models are downloaded locally.
 
 ## Troubleshooting
